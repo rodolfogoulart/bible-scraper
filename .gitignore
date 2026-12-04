@@ -7,6 +7,6 @@ node_modules
 .DS_Store
 package-lock.json
 .bloggify/*
-cache/*.json
+cache*/*.json
 processed/*
 web/processed/*
