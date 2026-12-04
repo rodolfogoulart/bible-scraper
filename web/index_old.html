@@ -1,0 +1,120 @@
+<!DOCTYPE html>
+<html lang="es">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Salmos 1 - NTV</title>
+    <style>
+        body {
+            font-family: Arial, sans-serif;
+            line-height: 1.6;
+            margin: 20px;
+            background-color: #f9f9f9;
+            color: #333;
+        }
+
+        h1,
+        h2 {
+            color: #2c3e50;
+        }
+
+        .verse {
+            margin-bottom: 15px;
+        }
+
+        .verse-title {
+            font-weight: bold;
+            margin-bottom: 5px;
+        }
+
+        .audio {
+            margin-top: 20px;
+        }
+
+        .footer {
+            margin-top: 30px;
+            font-size: 0.9em;
+            color: #555;
+        }
+    </style>
+</head>
+
+<body>
+    <h1>Salmos 1</h1>
+    <h2>Nueva Traducción Viviente (NTV)</h2>
+    <div id="verses"></div>
+    <div class="audio">
+        <h3>Escuchar el capítulo:</h3>
+        <audio controls>
+            <source
+                src="https://audio-bible-cdn.youversionapi.com/1553/32k/PSA/1-949118cd8de03fbd7cbdc28a545d4879.mp3?version_id=127"
+                type="audio/mpeg">
+            Tu navegador no soporta el elemento de audio.
+        </audio>
+    </div>
+    <div class="footer">
+        <p>© Santa Biblia, Nueva Traducción Viviente, copyright © 2010 by Tyndale House Foundation. Usado con permiso de
+            Tyndale House Publishers.</p>
+    </div>
+
+    <script>
+        // Dados do arquivo JSON (PSA.1.json)
+        const data = {
+            "verses": [
+                {
+                    "content": [
+                        { "text": "Libro Primero (Salmos 1–41)", "type": "t" },
+                        { "text": "\tQué alegría para los que", "type": "v", "isParagraph": false },
+                        { "text": "\t\tno siguen el consejo de malos,", "type": "v", "isParagraph": false },
+                        { "text": "\t\tni andan con pecadores,", "type": "v", "isParagraph": false },
+                        { "text": "\t\tni se juntan con burlones,", "type": "v", "isParagraph": false }
+                    ],
+                    "reference": "Salmos 1:1"
+                },
+                {
+                    "content": [
+                        { "text": "sino que se deleitan en la ley del Señor", "type": "v", "isParagraph": false },
+                        { "text": "\t\tmeditando en ella día y noche.", "type": "v", "isParagraph": false }
+                    ],
+                    "reference": "Salmos 1:2"
+                },
+                {
+                    "content": [
+                        { "text": "Son como árboles plantados a la orilla de un río,", "type": "v", "isParagraph": false },
+                        { "text": "\t\tque siempre dan fruto en su tiempo.", "type": "v", "isParagraph": false },
+                        { "text": "\tSus hojas nunca se marchitan,", "type": "v", "isParagraph": false },
+                        { "text": "\t\ty prosperan en todo lo que hacen.", "type": "v", "isParagraph": false }
+                    ],
+                    "reference": "Salmos 1:3"
+                }
+            ],
+            "version": "NTV",
+            "reference": "Salmos 1 NTV",
+            "audioBibleUrl": "https://audio-bible-cdn.youversionapi.com/1553/32k/PSA/1-949118cd8de03fbd7cbdc28a545d4879.mp3?version_id=127",
+            "copyright": "Santa Biblia, Nueva Traducción Viviente, copyright © 2010 by Tyndale House Foundation."
+        };
+
+        // Renderizar os versos na página
+        const versesContainer = document.getElementById('verses');
+        data.verses.forEach(verse => {
+            const verseDiv = document.createElement('div');
+            verseDiv.classList.add('verse');
+
+            const reference = document.createElement('div');
+            reference.classList.add('verse-title');
+            reference.textContent = verse.reference;
+            verseDiv.appendChild(reference);
+
+            verse.content.forEach(content => {
+                const contentParagraph = document.createElement('p');
+                contentParagraph.textContent = content.text;
+                verseDiv.appendChild(contentParagraph);
+            });
+
+            versesContainer.appendChild(verseDiv);
+        });
+    </script>
+</body>
+
+</html>

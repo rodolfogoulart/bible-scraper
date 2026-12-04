@@ -42,7 +42,7 @@ app.use('/api-docs', swaggerUi.serve, swaggerUi.setup(swaggerDocs));
  *         required: true
  *         schema:
  *           type: string
- *         description: Bible book code. Call `getBooks` to retrieve the book code.
+ *         description: "Bible book code. \nCall `getBooks` to retrieve the book code."
  *       - in: query
  *         name: chapter
  *         required: true
@@ -50,11 +50,17 @@ app.use('/api-docs', swaggerUi.serve, swaggerUi.setup(swaggerDocs));
  *           type: string
  *         description: Bible chapter.
  *       - in: query
- *         name: addNote
+ *         name: showNotes
  *         required: false
  *         schema:
- *           type: bool
- *         description: If add the notes to the verse.
+ *           type: boolean
+ *         description: If retrieve the footnotes from the verse.
+ *       - in: query
+ *         name: showTitles
+ *         required: false
+ *         schema:
+ *           type: boolean
+ *         description: If retrieve the titles.
  *     responses:
  *       200:
  *         description: Success
@@ -100,7 +106,7 @@ app.use('/api-docs', swaggerUi.serve, swaggerUi.setup(swaggerDocs));
 app.get('/getChapter', async (req, res) => {
     try {
         
-        const { translation, book, chapter, addNotes } = req.query;
+        const { translation, book, chapter, showNotes , showTitles } = req.query;
         
         if (!translation || !book || !chapter) {
             return res.status(400).json({ error: 'args [translation], [book], [chapter] can be null or empty!' });
@@ -112,11 +118,11 @@ app.get('/getChapter', async (req, res) => {
             id = BibleScraper.TRANSLATIONS[translation];
         }
 
-        console.log(`GET getChapter {translation:${translation}, book:${book}, chapter:${chapter}, addNotes:${addNotes}}`);
+        console.log(`GET getChapter {translation:${translation}, book:${book}, chapter:${chapter}, showNotes:${showNotes}}`);
 
         
         const version = new BibleScraper(id);
-        const value = await version.chapterFormated(`${book}.${chapter}`, addNotes.toLowerCase() === "true");
+        const value = await version.chapterFormated(`${book}.${chapter}`, `${showNotes}`.toLowerCase() === "true", `${showTitles}`.toLowerCase()==="true");
         
         res.status(200).json({ result: value });
     } catch (error) {

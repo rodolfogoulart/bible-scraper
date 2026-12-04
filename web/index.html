@@ -1,0 +1,289 @@
+<!DOCTYPE html>
+<html lang="es">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Capítulos da Bíblia</title>
+    <style>
+        body {
+            font-family: Arial, sans-serif;
+            line-height: 1.6;
+            margin: 0;
+            display: flex;
+        }
+
+        .sidebar {
+            width: 250px;
+            background-color: #2c3e50;
+            color: white;
+            padding: 20px;
+            height: 100vh;
+            overflow-y: auto;
+        }
+
+        .sidebar h2 {
+            color: #ecf0f1;
+        }
+
+        .sidebar ul {
+            list-style: none;
+            padding: 0;
+        }
+
+        .sidebar ul li {
+            margin: 10px 0;
+        }
+
+        .sidebar ul li a {
+            color: #ecf0f1;
+            text-decoration: none;
+            cursor: pointer;
+        }
+
+        .content {
+            flex: 2;
+            padding: 20px;
+            background-color: #f9f9f9;
+            overflow-y: auto;
+        }
+
+        .json-viewer {
+            flex: 1;
+            padding: 20px;
+            background-color: #f4f4f4;
+            border-left: 1px solid #ccc;
+            overflow-y: auto;
+            height: 100vh;
+        }
+
+        .verse {
+            margin-bottom: 15px;
+        }
+
+        .verse-title {
+            font-weight: bold;
+            margin-bottom: 5px;
+        }
+
+        .audio {
+            margin-top: 20px;
+        }
+
+        .footer {
+            margin-top: 30px;
+            font-size: 0.9em;
+            color: #555;
+        }
+
+        .tooltip {
+            position: relative;
+            display: inline-block;
+            cursor: pointer;
+        }
+
+        .tooltip .tooltip-text {
+            visibility: hidden;
+            width: 200px;
+            background-color: #555;
+            color: #fff;
+            text-align: center;
+            border-radius: 5px;
+            padding: 5px;
+            position: absolute;
+            z-index: 1;
+            bottom: 125%;
+            /* Posição acima do texto */
+            left: 50%;
+            margin-left: -100px;
+            opacity: 0;
+            transition: opacity 0.3s;
+        }
+
+        .tooltip:hover .tooltip-text {
+            visibility: visible;
+            opacity: 1;
+        }
+
+        .footnote-icon {
+            width: 25px;
+            height: 25px;
+            vertical-align: middle;
+            cursor: pointer;
+        }
+    </style>
+</head>
+
+<body>
+    <div class="sidebar">
+        <h2>Pastas</h2>
+        <ul id="folder-list"></ul>
+        <h2>Arquivos</h2>
+        <ul id="file-list"></ul>
+    </div>
+    <div class="content">
+        <h1 id="chapter-title">Selecione um capítulo</h1>
+        <h2 id="chapter-version"></h2>
+        <div id="verses"></div>
+        <div class="audio" id="audio-container" style="display: none;">
+            <h3>Escuchar el capítulo:</h3>
+            <audio controls id="audio-player"></audio>
+        </div>
+        <div class="footer">
+            <p id="copyright"></p>
+        </div>
+    </div>
+    <div class="json-viewer">
+        <h2>JSON Bruto</h2>
+        <pre id="json-content" style="white-space: pre-wrap; word-wrap: break-word;"></pre>
+    </div>
+
+    <script>
+        // Carregar a lista de pastas
+        async function loadFolders() {
+            const response = await fetch('/folders');
+            const folders = await response.json();
+            const folderList = document.getElementById('folder-list');
+
+            folders.forEach(folder => {
+                const listItem = document.createElement('li');
+                const link = document.createElement('a');
+                link.textContent = folder;
+                link.onclick = () => loadFiles(folder);
+                listItem.appendChild(link);
+                folderList.appendChild(listItem);
+            });
+        }
+
+        // Carregar a lista de arquivos dentro de uma pasta
+        async function loadFiles(folderName) {
+            const response = await fetch(`/files/${folderName}`);
+            const files = await response.json();
+            const fileList = document.getElementById('file-list');
+            fileList.innerHTML = ''; // Limpar a lista de arquivos
+
+            files.forEach(file => {
+                const listItem = document.createElement('li');
+                const link = document.createElement('a');
+                link.textContent = file.replace('.json', '');
+                link.onclick = () => loadChapter(folderName, file);
+                listItem.appendChild(link);
+                fileList.appendChild(listItem);
+            });
+        }
+        
+        // Carregar um capítulo
+            async function loadChapter(folderName, fileName) {
+                const response = await fetch(`/chapter/${folderName}/${fileName}`);
+                const data = await response.json();
+
+                // Atualizar título e versão
+                document.getElementById('chapter-title').textContent = data.reference;
+                document.getElementById('chapter-version').textContent = data.version;
+
+                // Renderizar versos
+                const versesContainer = document.getElementById('verses');
+                versesContainer.innerHTML = '';
+                data.verses.forEach(verse => {
+                    const verseDiv = document.createElement('div');
+                    verseDiv.classList.add('verse');
+
+                    const reference = document.createElement('div');
+                    reference.classList.add('verse-title');
+                    reference.textContent = verse.reference;
+                    verseDiv.appendChild(reference);
+
+                    verse.content.forEach(content => {
+                        const contentElement = document.createElement(content.type === 't' ? 'h3' : 'p');
+
+                        // Adicionar parágrafo se isParagraph for true
+                        if (content.isParagraph) {
+                            contentElement.style.marginTop = '15px';
+                            contentElement.style.marginLeft = '20px'; // 20px
+                        }
+
+                        // Adicionar margem se o texto contiver tabulação (\t)
+                        if (content.text.includes('\t')) {
+                            const tabCount = (content.text.match(/\t/g) || []).length;
+                            contentElement.style.marginLeft = `${tabCount * 20}px`; // 20px por tabulação
+                        }
+
+                        // Processar múltiplas notas no texto
+                        const noteRegex = /\[n\d+\]/g;
+                        let lastIndex = 0;
+                        let match;
+
+                        while ((match = noteRegex.exec(content.text)) !== null) {
+                            const noteId = match[0]; // Exemplo: [n0]
+                            const noteIndex = parseInt(noteId.replace('[n', '').replace(']', ''), 10);
+
+                            // Procurar a nota correspondente no JSON
+                            const noteData = data.notes[0].find(note => note.id === noteId);
+                            const noteText = noteData ? noteData.note : 'Nota não encontrada: ' + noteId;
+
+                            // Criar o tooltip com a imagem
+                            const tooltip = document.createElement('span');
+                            tooltip.classList.add('tooltip');
+
+                            const icon = document.createElement('img');
+                            icon.src = 'https://www.bible.com/_next/static/media/footnotes.435090f2.png';
+                            icon.alt = 'Nota';
+                            icon.classList.add('footnote-icon');
+
+                            const tooltipText = document.createElement('span');
+                            tooltipText.classList.add('tooltip-text');
+                            tooltipText.textContent = noteText;
+
+                            tooltip.appendChild(icon);
+                            tooltip.appendChild(tooltipText);
+
+                            // Adicionar o texto antes da nota
+                            const textBeforeNote = content.text.substring(lastIndex, match.index);
+                            if (textBeforeNote) {
+                                contentElement.appendChild(document.createTextNode(textBeforeNote));
+                            }
+
+                            // Adicionar o ícone da nota
+                            contentElement.appendChild(tooltip);
+
+                            // Atualizar o índice para continuar após a nota
+                            lastIndex = match.index + noteId.length;
+                        }
+
+                        // Adicionar o texto restante após a última nota
+                        if (lastIndex < content.text.length) {
+                            const textAfterLastNote = content.text.substring(lastIndex);
+                            contentElement.appendChild(document.createTextNode(textAfterLastNote));
+                        }
+
+                        verseDiv.appendChild(contentElement);
+                    });
+
+                    versesContainer.appendChild(verseDiv);
+                });
+
+                // Atualizar áudio
+                const audioContainer = document.getElementById('audio-container');
+                const audioPlayer = document.getElementById('audio-player');
+                if (data.audioBibleUrl) {
+                    audioContainer.style.display = 'block';
+                    audioPlayer.src = data.audioBibleUrl;
+                } else {
+                    audioContainer.style.display = 'none';
+                }
+
+                // Atualizar direitos autorais
+                document.getElementById('copyright').textContent = data.copyright;
+
+                // Exibir JSON bruto
+                const jsonContent = document.getElementById('json-content');
+                jsonContent.textContent = JSON.stringify(data, null, 2);
+            }
+
+        // Inicializar
+        loadFolders();
+    </script>
+</body>
+
+</html>
+``` 
