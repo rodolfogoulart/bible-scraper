@@ -111,11 +111,164 @@
             vertical-align: middle;
             cursor: pointer;
         }
+
+        .scraper-panel {
+            background-color: #34495e;
+            padding: 12px;
+            border-radius: 6px;
+            margin-bottom: 20px;
+        }
+
+        .scraper-panel h2 {
+            margin-top: 0;
+            font-size: 1.1em;
+        }
+
+        .scraper-panel label {
+            display: block;
+            font-size: 0.85em;
+            margin-bottom: 4px;
+            color: #bdc3c7;
+        }
+
+        .scraper-panel select,
+        .scraper-panel input[type="number"] {
+            width: 100%;
+            padding: 6px;
+            margin-bottom: 10px;
+            border-radius: 4px;
+            border: none;
+            box-sizing: border-box;
+        }
+
+        .scraper-divider {
+            border: none;
+            border-top: 1px solid #4a6278;
+            margin: 12px 0;
+        }
+
+        .scraper-chapter-row {
+            display: flex;
+            gap: 6px;
+        }
+
+        .scraper-chapter-row select {
+            flex: 2;
+        }
+
+        .scraper-chapter-row input[type="number"] {
+            flex: 1;
+        }
+
+        #scrape-chapter-btn {
+            background-color: #2980b9;
+            width: 100%;
+        }
+
+        #scrape-chapter-btn:hover:not(:disabled) {
+            background-color: #2471a3;
+        }
+
+        #scrape-chapter-btn:disabled {
+            background-color: #7f8c8d;
+            cursor: not-allowed;
+        }
+
+        .scraper-buttons {
+            display: flex;
+            gap: 6px;
+        }
+
+        .scraper-panel button {
+            flex: 1;
+            padding: 8px 10px;
+            border: none;
+            border-radius: 4px;
+            cursor: pointer;
+            font-weight: bold;
+            color: white;
+        }
+
+        #scrape-btn {
+            background-color: #27ae60;
+        }
+
+        #scrape-btn:hover:not(:disabled) {
+            background-color: #219150;
+        }
+
+        #scrape-btn:disabled {
+            background-color: #7f8c8d;
+            cursor: not-allowed;
+        }
+
+        #stop-scrape-btn {
+            background-color: #c0392b;
+            display: none;
+        }
+
+        #stop-scrape-btn:hover {
+            background-color: #a93226;
+        }
+
+        .scrape-progress-container {
+            margin-top: 10px;
+            display: none;
+        }
+
+        .scrape-progress-bar-bg {
+            width: 100%;
+            height: 8px;
+            background-color: #2c3e50;
+            border-radius: 4px;
+            overflow: hidden;
+            margin-bottom: 6px;
+        }
+
+        .scrape-progress-bar {
+            height: 100%;
+            width: 0%;
+            background-color: #2ecc71;
+            transition: width 0.3s ease;
+        }
+
+        #scrape-status-text {
+            font-size: 0.8em;
+            color: #ecf0f1;
+            word-break: break-word;
+        }
     </style>
 </head>
 
 <body>
     <div class="sidebar">
+        <div class="scraper-panel">
+            <h2>Scraper da Bíblia</h2>
+            <label for="version-select">Versão:</label>
+            <select id="version-select"></select>
+            <label for="start-at-select">Escopo:</label>
+            <select id="start-at-select">
+                <option value="0">Toda a Bíblia (66 livros)</option>
+                <option value="39">Novo Testamento (27 livros)</option>
+            </select>
+            <div class="scraper-buttons">
+                <button id="scrape-btn" onclick="startScrape()">Fazer Scrape</button>
+                <button id="stop-scrape-btn" onclick="stopScrape()">Parar</button>
+            </div>
+            <hr class="scraper-divider">
+            <label for="book-select">Teste (1 Capítulo):</label>
+            <div class="scraper-chapter-row">
+                <select id="book-select" onchange="onBookChange()"></select>
+                <input type="number" id="chapter-input" min="1" max="50" value="1" title="Capítulo">
+            </div>
+            <button id="scrape-chapter-btn" onclick="scrapeSingleChapter()">Scrape Capítulo</button>
+            <div class="scrape-progress-container" id="scrape-progress-container">
+                <div class="scrape-progress-bar-bg">
+                    <div class="scrape-progress-bar" id="scrape-progress-bar"></div>
+                </div>
+                <div id="scrape-status-text"></div>
+            </div>
+        </div>
         <h2>Pastas</h2>
         <ul id="folder-list"></ul>
         <h2>Arquivos</h2>
@@ -139,11 +292,194 @@
     </div>
 
     <script>
+        let scrapePollInterval = null;
+        let wasRunning = false;
+        let booksList = [];
+
+        // Carregar lista de livros e capítulos
+        async function loadBooks() {
+            const response = await fetch('/books');
+            booksList = await response.json();
+            const select = document.getElementById('book-select');
+            select.innerHTML = '';
+
+            booksList.forEach(book => {
+                const option = document.createElement('option');
+                option.value = book.code;
+                option.textContent = `${book.name} (${book.code})`;
+                select.appendChild(option);
+            });
+
+            onBookChange();
+        }
+
+        function onBookChange() {
+            const code = document.getElementById('book-select').value;
+            const book = booksList.find(b => b.code === code);
+            const chapterInput = document.getElementById('chapter-input');
+            if (book) {
+                chapterInput.max = book.chapters;
+                if (parseInt(chapterInput.value, 10) > book.chapters || !chapterInput.value) {
+                    chapterInput.value = 1;
+                }
+            }
+        }
+
+        // Fazer scrape de apenas um capítulo específico (para testes)
+        async function scrapeSingleChapter() {
+            const versionName = document.getElementById('version-select').value;
+            const bookCode = document.getElementById('book-select').value;
+            const chapter = parseInt(document.getElementById('chapter-input').value, 10);
+
+            if (!versionName || !bookCode || !chapter) return;
+
+            const btn = document.getElementById('scrape-chapter-btn');
+            const progressContainer = document.getElementById('scrape-progress-container');
+            const progressBar = document.getElementById('scrape-progress-bar');
+            const statusText = document.getElementById('scrape-status-text');
+
+            btn.disabled = true;
+            progressContainer.style.display = 'block';
+            progressBar.style.width = '50%';
+            statusText.textContent = `Baixando ${bookCode}.${chapter} (${versionName})...`;
+
+            try {
+                const response = await fetch('/scrape/chapter', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ versionName, bookCode, chapter }),
+                });
+                const data = await response.json();
+
+                if (!response.ok) {
+                    progressBar.style.width = '0%';
+                    statusText.textContent = data.error || 'Erro ao fazer scrape do capítulo.';
+                    return;
+                }
+
+                progressBar.style.width = '100%';
+                statusText.textContent = data.message;
+
+                await loadFolders();
+                await loadFiles(data.folderName);
+                await loadChapter(data.folderName, data.fileName);
+            } catch (error) {
+                progressBar.style.width = '0%';
+                statusText.textContent = `Erro: ${error.message}`;
+            } finally {
+                btn.disabled = false;
+            }
+        }
+
+        // Carregar versões disponíveis de lib/index.js
+        async function loadTranslations() {
+            const response = await fetch('/translations');
+            const translations = await response.json();
+            const select = document.getElementById('version-select');
+            select.innerHTML = '';
+
+            Object.keys(translations)
+                .sort((a, b) => a.localeCompare(b))
+                .forEach(versionName => {
+                    const option = document.createElement('option');
+                    option.value = versionName;
+                    option.textContent = `${versionName} (${translations[versionName]})`;
+                    select.appendChild(option);
+                });
+        }
+
+        // Iniciar o scrape de toda a Bíblia
+        async function startScrape() {
+            const versionName = document.getElementById('version-select').value;
+            const startAt = parseInt(document.getElementById('start-at-select').value, 10);
+
+            if (!versionName) return;
+
+            const response = await fetch('/scrape', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ versionName, startAt }),
+            });
+            const data = await response.json();
+
+            if (!response.ok) {
+                alert(data.error || 'Erro ao iniciar o scrape.');
+                return;
+            }
+
+            wasRunning = true;
+            updateScrapeUI(data.status);
+            startPollingStatus();
+        }
+
+        // Parar o scrape em andamento
+        async function stopScrape() {
+            await fetch('/scrape/stop', { method: 'POST' });
+            await checkScrapeStatus();
+        }
+
+        function updateScrapeUI(status) {
+            const scrapeBtn = document.getElementById('scrape-btn');
+            const stopBtn = document.getElementById('stop-scrape-btn');
+            const progressContainer = document.getElementById('scrape-progress-container');
+            const progressBar = document.getElementById('scrape-progress-bar');
+            const statusText = document.getElementById('scrape-status-text');
+
+            if (status.running || status.lastMessage) {
+                progressContainer.style.display = 'block';
+            }
+
+            scrapeBtn.disabled = status.running;
+            stopBtn.style.display = status.running ? 'inline-block' : 'none';
+
+            const percent = status.totalChapters > 0
+                ? Math.round((status.completedChapters / status.totalChapters) * 100)
+                : 0;
+            progressBar.style.width = `${percent}%`;
+
+            const counters = status.totalChapters > 0
+                ? `${status.completedChapters}/${status.totalChapters} (${percent}%)`
+                : '';
+            const extra = status.errorCount > 0 ? ` | Erros: ${status.errorCount}` : '';
+            statusText.textContent = `${status.lastMessage}${counters ? ` — ${counters}${extra}` : ''}`;
+        }
+
+        async function checkScrapeStatus() {
+            const response = await fetch('/scrape/status');
+            const status = await response.json();
+            updateScrapeUI(status);
+
+            if (status.running) {
+                wasRunning = true;
+                startPollingStatus();
+            } else {
+                stopPollingStatus();
+                if (wasRunning) {
+                    wasRunning = false;
+                    loadFolders();
+                }
+            }
+        }
+
+        function startPollingStatus() {
+            if (!scrapePollInterval) {
+                scrapePollInterval = setInterval(checkScrapeStatus, 1500);
+            }
+        }
+
+        function stopPollingStatus() {
+            if (scrapePollInterval) {
+                clearInterval(scrapePollInterval);
+                scrapePollInterval = null;
+            }
+        }
+
         // Carregar a lista de pastas
         async function loadFolders() {
             const response = await fetch('/folders');
             const folders = await response.json();
             const folderList = document.getElementById('folder-list');
+            folderList.innerHTML = '';
 
             folders.forEach(folder => {
                 const listItem = document.createElement('li');
@@ -281,9 +617,11 @@
             }
 
         // Inicializar
+        loadTranslations();
+        loadBooks();
         loadFolders();
+        checkScrapeStatus();
     </script>
 </body>
 
 </html>
-``` 
