@@ -30,8 +30,17 @@ const scrapeState = {
     finishedAt: null,
 };
 
-async function scrapAll(versionName, startAt = 0) {
-    const translationId = BibleScraper.TRANSLATIONS[versionName];
+function sanitizeFolderName(name) {
+    return String(name || 'UNKNOWN').replace(/[<>:"/\\|?*]+/g, '_').trim();
+}
+
+function resolveTranslation(versionName, translationId) {
+    return BibleScraper.findTranslation(versionName, translationId);
+}
+
+async function scrapAll(versionName, startAt = 0, explicitTranslationId = null) {
+    const translationId = explicitTranslationId || BibleScraper.TRANSLATIONS[versionName];
+    const folderName = sanitizeFolderName(versionName);
     const version = new BibleScraper(translationId);
 
     // Garante que a pasta de cache usada por lib/index.js exista
@@ -40,7 +49,7 @@ async function scrapAll(versionName, startAt = 0) {
         fs.mkdirSync(cacheDir, { recursive: true });
     }
 
-    const pathProcessed = path.join(processedPath, versionName);
+    const pathProcessed = path.join(processedPath, folderName);
     if (!fs.existsSync(pathProcessed)) {
         fs.mkdirSync(pathProcessed, { recursive: true });
     }
@@ -135,9 +144,14 @@ async function scrapAll(versionName, startAt = 0) {
     }
 }
 
-// Endpoint para listar as versões disponíveis em lib/index.js
+// Endpoint para listar todos os idiomas e suas versões de lib/translations.js
+app.get('/languages', (req, res) => {
+    res.json(BibleScraper.LANGUAGES);
+});
+
+// Endpoint para listar todas as versões disponíveis ordenadas por linguagem
 app.get('/translations', (req, res) => {
-    res.json(BibleScraper.TRANSLATIONS);
+    res.json(BibleScraper.TRANSLATIONS_LIST);
 });
 
 // Endpoint para listar os livros e quantidade de capítulos
@@ -154,9 +168,11 @@ app.get('/books', (req, res) => {
 
 // Endpoint para fazer o scrape de um único capítulo (para testes)
 app.post('/scrape/chapter', async (req, res) => {
-    const { versionName, bookCode, chapter } = req.body || {};
+    const { versionName, translationId: reqTranslationId, bookCode, chapter } = req.body || {};
+    console.log('/scrape/chapter', { versionName, translationId: reqTranslationId, bookCode, chapter })
 
-    if (!versionName || !Object.prototype.hasOwnProperty.call(BibleScraper.TRANSLATIONS, versionName)) {
+    const resolved = resolveTranslation(versionName, reqTranslationId);
+    if (!resolved) {
         return res.status(400).json({ error: 'Versão da Bíblia inválida.' });
     }
 
@@ -175,7 +191,8 @@ app.post('/scrape/chapter', async (req, res) => {
     }
 
     try {
-        const translationId = BibleScraper.TRANSLATIONS[versionName];
+        const translationId = resolved.translationId;
+        const folderName = sanitizeFolderName(resolved.versionName);
         const version = new BibleScraper(translationId);
 
         const cacheDir = path.join(process.cwd(), 'cache');
@@ -183,7 +200,7 @@ app.post('/scrape/chapter', async (req, res) => {
             fs.mkdirSync(cacheDir, { recursive: true });
         }
 
-        const pathProcessed = path.join(processedPath, versionName);
+        const pathProcessed = path.join(processedPath, folderName);
         if (!fs.existsSync(pathProcessed)) {
             fs.mkdirSync(pathProcessed, { recursive: true });
         }
@@ -192,16 +209,16 @@ app.post('/scrape/chapter', async (req, res) => {
         const result = await version.chapterFormated(ref);
 
         if (!result.verses || result.verses.length === 0) {
-            return res.status(404).json({ error: `Capítulo ${ref} não encontrado na versão ${versionName}.` });
+            return res.status(404).json({ error: `Capítulo ${ref} não encontrado na versão ${resolved.versionName}.` });
         }
 
         const fileName = `${ref}.json`;
         fs.writeFileSync(path.join(pathProcessed, fileName), JSON.stringify(result));
-        console.log(`Saved (single chapter): ${versionName}/${fileName}`);
+        console.log(`Saved (single chapter): ${folderName}/${fileName}`);
 
         res.json({
-            message: `Capítulo ${ref} (${versionName}) salvo com sucesso!`,
-            folderName: versionName,
+            message: `Capítulo ${ref} (${resolved.versionName}) salvo com sucesso!`,
+            folderName,
             fileName,
         });
     } catch (error) {
@@ -212,7 +229,7 @@ app.post('/scrape/chapter', async (req, res) => {
 
 // Endpoint para iniciar o scrape de toda a Bíblia
 app.post('/scrape', (req, res) => {
-    const { versionName, startAt = 0 } = req.body || {};
+    const { versionName, translationId: reqTranslationId, startAt = 0 } = req.body || {};
 
     if (scrapeState.running) {
         return res.status(409).json({
@@ -221,7 +238,8 @@ app.post('/scrape', (req, res) => {
         });
     }
 
-    if (!versionName || !Object.prototype.hasOwnProperty.call(BibleScraper.TRANSLATIONS, versionName)) {
+    const resolved = resolveTranslation(versionName, reqTranslationId);
+    if (!resolved) {
         return res.status(400).json({ error: 'Versão da Bíblia inválida.' });
     }
 
@@ -230,7 +248,7 @@ app.post('/scrape', (req, res) => {
         : 0;
 
     // Executa em segundo plano
-    scrapAll(versionName, startIndex).catch(err => {
+    scrapAll(resolved.versionName, startIndex, resolved.translationId).catch(err => {
         console.error('Erro inesperado no scrape:', err);
         scrapeState.running = false;
         scrapeState.lastMessage = `Erro inesperado: ${err.message}`;

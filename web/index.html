@@ -132,7 +132,8 @@
         }
 
         .scraper-panel select,
-        .scraper-panel input[type="number"] {
+        .scraper-panel input[type="number"],
+        .scraper-panel input[type="text"] {
             width: 100%;
             padding: 6px;
             margin-bottom: 10px;
@@ -244,6 +245,10 @@
     <div class="sidebar">
         <div class="scraper-panel">
             <h2>Scraper da Bíblia</h2>
+            <label for="translation-filter">Buscar idioma ou versão:</label>
+            <input type="text" id="translation-filter" placeholder="Ex: Portuguese, Greek, NTLH, 211..." oninput="filterLanguagesAndVersions()">
+            <label for="language-select">Idioma:</label>
+            <select id="language-select" onchange="onLanguageChange()"></select>
             <label for="version-select">Versão:</label>
             <select id="version-select"></select>
             <label for="start-at-select">Escopo:</label>
@@ -295,6 +300,8 @@
         let scrapePollInterval = null;
         let wasRunning = false;
         let booksList = [];
+        let allLanguages = [];
+        let filteredLanguages = [];
 
         // Carregar lista de livros e capítulos
         async function loadBooks() {
@@ -325,14 +332,25 @@
             }
         }
 
+        function getSelectedTranslation() {
+            const select = document.getElementById('version-select');
+            const selectedOption = select.options[select.selectedIndex];
+            if (!selectedOption) return null;
+            return {
+                versionName: selectedOption.value,
+                translationId: parseInt(selectedOption.dataset.translationId, 10),
+            };
+        }
+
         // Fazer scrape de apenas um capítulo específico (para testes)
         async function scrapeSingleChapter() {
-            const versionName = document.getElementById('version-select').value;
+            const selected = getSelectedTranslation();
             const bookCode = document.getElementById('book-select').value;
             const chapter = parseInt(document.getElementById('chapter-input').value, 10);
 
-            if (!versionName || !bookCode || !chapter) return;
+            if (!selected || !selected.versionName || !bookCode || !chapter) return;
 
+            const { versionName, translationId } = selected;
             const btn = document.getElementById('scrape-chapter-btn');
             const progressContainer = document.getElementById('scrape-progress-container');
             const progressBar = document.getElementById('scrape-progress-bar');
@@ -347,7 +365,7 @@
                 const response = await fetch('/scrape/chapter', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ versionName, bookCode, chapter }),
+                    body: JSON.stringify({ versionName, translationId, bookCode, chapter }),
                 });
                 const data = await response.json();
 
@@ -371,34 +389,126 @@
             }
         }
 
-        // Carregar versões disponíveis de lib/index.js
+        // Carregar todos os idiomas e versões de lib/translations.js
         async function loadTranslations() {
-            const response = await fetch('/translations');
-            const translations = await response.json();
-            const select = document.getElementById('version-select');
-            select.innerHTML = '';
+            const response = await fetch('/languages');
+            allLanguages = await response.json();
+            filteredLanguages = allLanguages;
+            renderLanguages('por');
+        }
 
-            Object.keys(translations)
-                .sort((a, b) => a.localeCompare(b))
-                .forEach(versionName => {
-                    const option = document.createElement('option');
-                    option.value = versionName;
-                    option.textContent = `${versionName} (${translations[versionName]})`;
-                    select.appendChild(option);
-                });
+        function filterLanguagesAndVersions() {
+            const query = document.getElementById('translation-filter').value.trim().toLowerCase();
+            if (!query) {
+                filteredLanguages = allLanguages;
+                renderLanguages(document.getElementById('language-select').value || 'por');
+                return;
+            }
+
+            filteredLanguages = [];
+            for (const lang of allLanguages) {
+                const langMatch =
+                    (lang.name && lang.name.toLowerCase().includes(query)) ||
+                    (lang.local_name && lang.local_name.toLowerCase().includes(query)) ||
+                    (lang.language_tag && lang.language_tag.toLowerCase().includes(query));
+
+                if (langMatch) {
+                    filteredLanguages.push(lang);
+                } else {
+                    const matchingVersions = lang.versions.filter(v =>
+                        (v.local_abbreviation && v.local_abbreviation.toLowerCase().includes(query)) ||
+                        (v.abbreviation && v.abbreviation.toLowerCase().includes(query)) ||
+                        (v.local_title && v.local_title.toLowerCase().includes(query)) ||
+                        (v.title && v.title.toLowerCase().includes(query)) ||
+                        String(v.id) === query
+                    );
+                    if (matchingVersions.length > 0) {
+                        filteredLanguages.push({
+                            ...lang,
+                            versions: matchingVersions,
+                        });
+                    }
+                }
+            }
+
+            renderLanguages();
+        }
+
+        function renderLanguages(preferredTag = null) {
+            const langSelect = document.getElementById('language-select');
+            const prevTag = preferredTag || langSelect.value;
+            langSelect.innerHTML = '';
+
+            if (filteredLanguages.length === 0) {
+                const option = document.createElement('option');
+                option.value = '';
+                option.textContent = 'Nenhum idioma encontrado';
+                langSelect.appendChild(option);
+                renderVersions(null);
+                return;
+            }
+
+            const fragment = document.createDocumentFragment();
+            filteredLanguages.forEach(lang => {
+                const option = document.createElement('option');
+                option.value = lang.language_tag;
+                const localPart = lang.local_name && lang.local_name !== lang.name
+                    ? ` — ${lang.local_name}`
+                    : '';
+                option.textContent = `${lang.name}${localPart} (${lang.versions.length})`;
+                fragment.appendChild(option);
+            });
+            langSelect.appendChild(fragment);
+
+            const hasPreferred = prevTag && filteredLanguages.some(l => l.language_tag === prevTag);
+            langSelect.value = hasPreferred ? prevTag : filteredLanguages[0].language_tag;
+            onLanguageChange();
+        }
+
+        function onLanguageChange() {
+            const tag = document.getElementById('language-select').value;
+            const lang = filteredLanguages.find(l => l.language_tag === tag);
+            renderVersions(lang);
+        }
+
+        function renderVersions(lang) {
+            const versionSelect = document.getElementById('version-select');
+            versionSelect.innerHTML = '';
+
+            if (!lang || !lang.versions || lang.versions.length === 0) {
+                const option = document.createElement('option');
+                option.value = '';
+                option.textContent = 'Nenhuma versão';
+                versionSelect.appendChild(option);
+                return;
+            }
+
+            const fragment = document.createDocumentFragment();
+            lang.versions.forEach(v => {
+                const option = document.createElement('option');
+                const abbr = v.local_abbreviation || v.abbreviation || String(v.id);
+                const title = v.local_title || v.title || '';
+                option.value = abbr;
+                option.dataset.translationId = v.id;
+                option.textContent = `${abbr} (${v.id})${title ? ' — ' + title : ''}`;
+                fragment.appendChild(option);
+            });
+            versionSelect.appendChild(fragment);
         }
 
         // Iniciar o scrape de toda a Bíblia
         async function startScrape() {
-            const versionName = document.getElementById('version-select').value;
+            const selected = getSelectedTranslation();
             const startAt = parseInt(document.getElementById('start-at-select').value, 10);
 
-            if (!versionName) return;
+            if (!selected || !selected.versionName) return;
+
+            const { versionName, translationId } = selected;
 
             const response = await fetch('/scrape', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ versionName, startAt }),
+                body: JSON.stringify({ versionName, translationId, startAt }),
             });
             const data = await response.json();
 
