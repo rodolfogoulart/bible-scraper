@@ -238,6 +238,94 @@
             color: #ecf0f1;
             word-break: break-word;
         }
+
+        .viewer-panel {
+            background-color: #34495e;
+            padding: 12px;
+            border-radius: 6px;
+            margin-top: 15px;
+        }
+
+        .viewer-panel h2 {
+            margin-top: 0;
+            font-size: 1.1em;
+        }
+
+        .viewer-panel label {
+            display: block;
+            font-size: 0.85em;
+            margin-bottom: 4px;
+            color: #bdc3c7;
+        }
+
+        .viewer-panel select {
+            width: 100%;
+            padding: 6px;
+            margin-bottom: 10px;
+            border-radius: 4px;
+            border: none;
+            box-sizing: border-box;
+        }
+
+        .viewer-chapter-nav {
+            display: flex;
+            gap: 6px;
+            align-items: center;
+        }
+
+        .viewer-chapter-nav select {
+            flex: 1;
+            margin-bottom: 0;
+        }
+
+        .viewer-chapter-nav button {
+            padding: 6px 10px;
+            border: none;
+            border-radius: 4px;
+            background-color: #2980b9;
+            color: white;
+            cursor: pointer;
+            font-weight: bold;
+        }
+
+        .viewer-chapter-nav button:hover:not(:disabled) {
+            background-color: #2471a3;
+        }
+
+        .viewer-chapter-nav button:disabled {
+            background-color: #7f8c8d;
+            cursor: not-allowed;
+        }
+
+        .sidebar ul li a.folder-active {
+            color: #2ecc71;
+            font-weight: bold;
+        }
+
+        .deutero-box {
+            display: none;
+            background-color: #2c3e50;
+            border-left: 3px solid #f39c12;
+            padding: 8px;
+            border-radius: 4px;
+            margin-bottom: 10px;
+            font-size: 0.82em;
+        }
+
+        .deutero-box label {
+            display: flex;
+            align-items: center;
+            gap: 6px;
+            color: #ecf0f1;
+            cursor: pointer;
+            margin-bottom: 4px;
+        }
+
+        .deutero-box .deutero-names {
+            color: #bdc3c7;
+            font-size: 0.9em;
+            line-height: 1.3;
+        }
     </style>
 </head>
 
@@ -250,11 +338,19 @@
             <label for="language-select">Idioma:</label>
             <select id="language-select" onchange="onLanguageChange()"></select>
             <label for="version-select">Versão:</label>
-            <select id="version-select"></select>
+            <select id="version-select" onchange="onVersionChange()"></select>
+            <div class="deutero-box" id="deutero-box">
+                <label>
+                    <input type="checkbox" id="include-deutero-checkbox">
+                    <span id="deutero-checkbox-label">Incluir livros deuterocanônicos</span>
+                </label>
+                <div class="deutero-names" id="deutero-names"></div>
+            </div>
             <label for="start-at-select">Escopo:</label>
             <select id="start-at-select">
                 <option value="0">Toda a Bíblia (66 livros)</option>
                 <option value="39">Novo Testamento (27 livros)</option>
+                <option value="deutero" id="deutero-scope-option" style="display: none;">Somente Deuterocanônicos</option>
             </select>
             <div class="scraper-buttons">
                 <button id="scrape-btn" onclick="startScrape()">Fazer Scrape</button>
@@ -276,8 +372,21 @@
         </div>
         <h2>Pastas</h2>
         <ul id="folder-list"></ul>
-        <h2>Arquivos</h2>
-        <ul id="file-list"></ul>
+        <div class="viewer-panel" id="viewer-panel">
+            <h2 id="viewer-folder-title">Arquivos</h2>
+            <label for="viewer-book-select">Livro:</label>
+            <select id="viewer-book-select" onchange="onViewerBookChange()" disabled>
+                <option value="">Selecione uma pasta</option>
+            </select>
+            <label for="viewer-chapter-select">Capítulo:</label>
+            <div class="viewer-chapter-nav">
+                <button id="viewer-prev-btn" onclick="stepViewerChapter(-1)" title="Capítulo anterior" disabled>◀</button>
+                <select id="viewer-chapter-select" onchange="onViewerChapterChange()" disabled>
+                    <option value="">—</option>
+                </select>
+                <button id="viewer-next-btn" onclick="stepViewerChapter(1)" title="Próximo capítulo" disabled>▶</button>
+            </div>
+        </div>
     </div>
     <div class="content">
         <h1 id="chapter-title">Selecione um capítulo</h1>
@@ -300,29 +409,69 @@
         let scrapePollInterval = null;
         let wasRunning = false;
         let booksList = [];
+        let nonCanonicalBooksList = [];
+        let currentVersionDeuteroBooks = [];
+        let versionCheckSeq = 0;
         let allLanguages = [];
         let filteredLanguages = [];
+        let currentViewerFolder = null;
+        let viewerBooksMap = new Map(); // bookCode -> [{ chapter, fileName }]
 
-        // Carregar lista de livros e capítulos
+        // Carregar lista de livros canônicos e não-canônicos
         async function loadBooks() {
-            const response = await fetch('/books');
-            booksList = await response.json();
+            const [canonicalRes, nonCanonicalRes] = await Promise.all([
+                fetch('/books'),
+                fetch('/books/non-canonical'),
+            ]);
+            booksList = await canonicalRes.json();
+            nonCanonicalBooksList = await nonCanonicalRes.json();
+            renderBookSelect();
+        }
+
+        function renderBookSelect() {
             const select = document.getElementById('book-select');
+            const prevValue = select.value;
             select.innerHTML = '';
 
-            booksList.forEach(book => {
-                const option = document.createElement('option');
-                option.value = book.code;
-                option.textContent = `${book.name} (${book.code})`;
-                select.appendChild(option);
-            });
+            if (currentVersionDeuteroBooks.length > 0) {
+                const canonicalGroup = document.createElement('optgroup');
+                canonicalGroup.label = 'Canônicos (66)';
+                booksList.forEach(book => {
+                    const option = document.createElement('option');
+                    option.value = book.code;
+                    option.textContent = `${book.name} (${book.code})`;
+                    canonicalGroup.appendChild(option);
+                });
+                select.appendChild(canonicalGroup);
 
+                const deuteroGroup = document.createElement('optgroup');
+                deuteroGroup.label = `Deuterocanônicos (${currentVersionDeuteroBooks.length})`;
+                currentVersionDeuteroBooks.forEach(book => {
+                    const option = document.createElement('option');
+                    option.value = book.code;
+                    option.textContent = `${book.name} (${book.code})`;
+                    deuteroGroup.appendChild(option);
+                });
+                select.appendChild(deuteroGroup);
+            } else {
+                booksList.forEach(book => {
+                    const option = document.createElement('option');
+                    option.value = book.code;
+                    option.textContent = `${book.name} (${book.code})`;
+                    select.appendChild(option);
+                });
+            }
+
+            if (prevValue && Array.from(select.options).some(o => o.value === prevValue)) {
+                select.value = prevValue;
+            }
             onBookChange();
         }
 
         function onBookChange() {
             const code = document.getElementById('book-select').value;
-            const book = booksList.find(b => b.code === code);
+            const book = booksList.find(b => b.code === code)
+                || currentVersionDeuteroBooks.find(b => b.code === code);
             const chapterInput = document.getElementById('chapter-input');
             if (book) {
                 chapterInput.max = book.chapters;
@@ -379,8 +528,7 @@
                 statusText.textContent = data.message;
 
                 await loadFolders();
-                await loadFiles(data.folderName);
-                await loadChapter(data.folderName, data.fileName);
+                await loadFiles(data.folderName, data.fileName);
             } catch (error) {
                 progressBar.style.width = '0%';
                 statusText.textContent = `Erro: ${error.message}`;
@@ -494,12 +642,69 @@
                 fragment.appendChild(option);
             });
             versionSelect.appendChild(fragment);
+            onVersionChange();
+        }
+
+        async function onVersionChange() {
+            const selected = getSelectedTranslation();
+            const deuteroBox = document.getElementById('deutero-box');
+            const deuteroCheckbox = document.getElementById('include-deutero-checkbox');
+            const deuteroLabel = document.getElementById('deutero-checkbox-label');
+            const deuteroNames = document.getElementById('deutero-names');
+            const deuteroScopeOpt = document.getElementById('deutero-scope-option');
+            const startAtSelect = document.getElementById('start-at-select');
+
+            const seq = ++versionCheckSeq;
+
+            if (!selected || !selected.translationId) {
+                currentVersionDeuteroBooks = [];
+                deuteroBox.style.display = 'none';
+                deuteroCheckbox.checked = false;
+                deuteroScopeOpt.style.display = 'none';
+                if (startAtSelect.value === 'deutero') startAtSelect.value = '0';
+                renderBookSelect();
+                return;
+            }
+
+            try {
+                const res = await fetch(`/version/${selected.translationId}/books`);
+                if (seq !== versionCheckSeq) return; // Ignora resposta obsoleta
+                if (!res.ok) throw new Error('Falha ao consultar livros da versão');
+                const info = await res.json();
+
+                if (info.hasDeuterocanonical && info.deuterocanonical.length > 0) {
+                    currentVersionDeuteroBooks = info.deuterocanonical;
+                    deuteroLabel.textContent = `Incluir deuterocanônicos (${info.deuterocanonical.length} livros)`;
+                    deuteroNames.textContent = info.deuterocanonical.map(b => b.name).join(', ');
+                    deuteroBox.style.display = 'block';
+                    deuteroScopeOpt.style.display = '';
+                } else {
+                    currentVersionDeuteroBooks = [];
+                    deuteroBox.style.display = 'none';
+                    deuteroCheckbox.checked = false;
+                    deuteroScopeOpt.style.display = 'none';
+                    if (startAtSelect.value === 'deutero') startAtSelect.value = '0';
+                }
+                renderBookSelect();
+            } catch (_) {
+                if (seq !== versionCheckSeq) return;
+                currentVersionDeuteroBooks = [];
+                deuteroBox.style.display = 'none';
+                deuteroCheckbox.checked = false;
+                deuteroScopeOpt.style.display = 'none';
+                if (startAtSelect.value === 'deutero') startAtSelect.value = '0';
+                renderBookSelect();
+            }
         }
 
         // Iniciar o scrape de toda a Bíblia
         async function startScrape() {
             const selected = getSelectedTranslation();
-            const startAt = parseInt(document.getElementById('start-at-select').value, 10);
+            const scopeValue = document.getElementById('start-at-select').value;
+            const deuterocanonicalOnly = scopeValue === 'deutero';
+            const startAt = deuterocanonicalOnly ? 0 : parseInt(scopeValue, 10);
+            const includeDeuterocanonical = deuterocanonicalOnly
+                || document.getElementById('include-deutero-checkbox').checked;
 
             if (!selected || !selected.versionName) return;
 
@@ -508,7 +713,13 @@
             const response = await fetch('/scrape', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ versionName, translationId, startAt }),
+                body: JSON.stringify({
+                    versionName,
+                    translationId,
+                    startAt,
+                    includeDeuterocanonical,
+                    deuterocanonicalOnly,
+                }),
             });
             const data = await response.json();
 
@@ -595,27 +806,158 @@
                 const listItem = document.createElement('li');
                 const link = document.createElement('a');
                 link.textContent = folder;
+                link.dataset.folder = folder;
+                if (folder === currentViewerFolder) {
+                    link.classList.add('folder-active');
+                }
                 link.onclick = () => loadFiles(folder);
                 listItem.appendChild(link);
                 folderList.appendChild(listItem);
             });
         }
 
-        // Carregar a lista de arquivos dentro de uma pasta
-        async function loadFiles(folderName) {
+        function highlightActiveFolder(folderName) {
+            document.querySelectorAll('#folder-list a').forEach(a => {
+                a.classList.toggle('folder-active', a.dataset.folder === folderName);
+            });
+        }
+
+        // Carregar os arquivos de uma pasta agrupados em dropdowns de Livro e Capítulo
+        async function loadFiles(folderName, targetFileName = null) {
+            currentViewerFolder = folderName;
+            highlightActiveFolder(folderName);
+
             const response = await fetch(`/files/${folderName}`);
             const files = await response.json();
-            const fileList = document.getElementById('file-list');
-            fileList.innerHTML = ''; // Limpar a lista de arquivos
 
+            document.getElementById('viewer-folder-title').textContent = `Arquivos (${folderName})`;
+
+            viewerBooksMap = new Map();
             files.forEach(file => {
-                const listItem = document.createElement('li');
-                const link = document.createElement('a');
-                link.textContent = file.replace('.json', '');
-                link.onclick = () => loadChapter(folderName, file);
-                listItem.appendChild(link);
-                fileList.appendChild(listItem);
+                const match = file.match(/^([A-Za-z0-9]+)\.(\d+)\.json$/);
+                if (!match) return;
+                const bookCode = match[1];
+                const chapterNum = parseInt(match[2], 10);
+                if (!viewerBooksMap.has(bookCode)) {
+                    viewerBooksMap.set(bookCode, []);
+                }
+                viewerBooksMap.get(bookCode).push({ chapter: chapterNum, fileName: file });
             });
+
+            // Ordenar capítulos numericamente em cada livro
+            viewerBooksMap.forEach(chapters => {
+                chapters.sort((a, b) => a.chapter - b.chapter);
+            });
+
+            const bookSelect = document.getElementById('viewer-book-select');
+            const chapterSelect = document.getElementById('viewer-chapter-select');
+            bookSelect.innerHTML = '';
+
+            if (viewerBooksMap.size === 0) {
+                bookSelect.innerHTML = '<option value="">Nenhum arquivo</option>';
+                bookSelect.disabled = true;
+                chapterSelect.innerHTML = '<option value="">—</option>';
+                chapterSelect.disabled = true;
+                updateViewerNavButtons();
+                return;
+            }
+
+            // Ordenar livros na ordem bíblica (canônicos e depois deuterocanônicos)
+            const orderedCodes = [];
+            booksList.forEach(b => {
+                if (viewerBooksMap.has(b.code)) {
+                    orderedCodes.push(b.code);
+                }
+            });
+            nonCanonicalBooksList.forEach(b => {
+                if (viewerBooksMap.has(b.code) && !orderedCodes.includes(b.code)) {
+                    orderedCodes.push(b.code);
+                }
+            });
+            viewerBooksMap.forEach((_, code) => {
+                if (!orderedCodes.includes(code)) {
+                    orderedCodes.push(code);
+                }
+            });
+
+            orderedCodes.forEach(code => {
+                const bookInfo = booksList.find(b => b.code === code)
+                    || nonCanonicalBooksList.find(b => b.code === code);
+                const chaptersCount = viewerBooksMap.get(code).length;
+                const option = document.createElement('option');
+                option.value = code;
+                option.textContent = bookInfo
+                    ? `${bookInfo.name} (${code}) [${chaptersCount}]`
+                    : `${code} [${chaptersCount}]`;
+                bookSelect.appendChild(option);
+            });
+
+            bookSelect.disabled = false;
+
+            if (targetFileName) {
+                const match = targetFileName.match(/^([A-Za-z0-9]+)\.(\d+)\.json$/);
+                if (match && viewerBooksMap.has(match[1])) {
+                    bookSelect.value = match[1];
+                    onViewerBookChange(targetFileName);
+                    return;
+                }
+            }
+
+            onViewerBookChange();
+        }
+
+        function onViewerBookChange(targetFileName = null) {
+            const bookCode = document.getElementById('viewer-book-select').value;
+            const chapterSelect = document.getElementById('viewer-chapter-select');
+            chapterSelect.innerHTML = '';
+
+            const chapters = viewerBooksMap.get(bookCode) || [];
+            if (chapters.length === 0) {
+                chapterSelect.innerHTML = '<option value="">—</option>';
+                chapterSelect.disabled = true;
+                updateViewerNavButtons();
+                return;
+            }
+
+            chapters.forEach(item => {
+                const option = document.createElement('option');
+                option.value = item.fileName;
+                option.textContent = `Capítulo ${item.chapter}`;
+                chapterSelect.appendChild(option);
+            });
+
+            chapterSelect.disabled = false;
+            if (targetFileName && chapters.some(c => c.fileName === targetFileName)) {
+                chapterSelect.value = targetFileName;
+            }
+
+            onViewerChapterChange();
+        }
+
+        function onViewerChapterChange() {
+            const fileName = document.getElementById('viewer-chapter-select').value;
+            updateViewerNavButtons();
+            if (currentViewerFolder && fileName) {
+                loadChapter(currentViewerFolder, fileName);
+            }
+        }
+
+        function updateViewerNavButtons() {
+            const chapterSelect = document.getElementById('viewer-chapter-select');
+            const prevBtn = document.getElementById('viewer-prev-btn');
+            const nextBtn = document.getElementById('viewer-next-btn');
+            const hasOptions = !chapterSelect.disabled && chapterSelect.options.length > 0;
+            prevBtn.disabled = !hasOptions || chapterSelect.selectedIndex <= 0;
+            nextBtn.disabled = !hasOptions || chapterSelect.selectedIndex >= chapterSelect.options.length - 1;
+        }
+
+        function stepViewerChapter(delta) {
+            const chapterSelect = document.getElementById('viewer-chapter-select');
+            const nextIndex = chapterSelect.selectedIndex + delta;
+            if (nextIndex >= 0 && nextIndex < chapterSelect.options.length) {
+                chapterSelect.selectedIndex = nextIndex;
+                onViewerChapterChange();
+            }
         }
         
         // Carregar um capítulo
@@ -639,19 +981,40 @@
                     reference.textContent = verse.reference;
                     verseDiv.appendChild(reference);
 
-                    verse.content.forEach(content => {
-                        const contentElement = document.createElement(content.type === 't' ? 'h3' : 'p');
+                    let currentBlock = null;
 
-                        // Adicionar parágrafo se isParagraph for true
-                        if (content.isParagraph) {
-                            contentElement.style.marginTop = '15px';
-                            contentElement.style.marginLeft = '20px'; // 20px
+                    verse.content.forEach(content => {
+                        const shouldStartNewLine = !currentBlock || content.newLine !== false;
+                        if (shouldStartNewLine) {
+                            currentBlock = document.createElement(content.type === 't' ? 'h3' : 'p');
+                            if (content.type === 't') {
+                                currentBlock.style.fontWeight = 'normal';
+                            }
+
+                            // Adicionar parágrafo se isParagraph for true
+                            if (content.isParagraph) {
+                                currentBlock.style.marginTop = '15px';
+                                currentBlock.style.marginLeft = '20px'; // 20px
+                            }
+
+                            // Adicionar margem se o texto contiver tabulação (\t)
+                            if (content.text.includes('\t')) {
+                                const tabCount = (content.text.match(/\t/g) || []).length;
+                                currentBlock.style.marginLeft = `${tabCount * 20}px`; // 20px por tabulação
+                            }
+
+                            verseDiv.appendChild(currentBlock);
                         }
 
-                        // Adicionar margem se o texto contiver tabulação (\t)
-                        if (content.text.includes('\t')) {
-                            const tabCount = (content.text.match(/\t/g) || []).length;
-                            contentElement.style.marginLeft = `${tabCount * 20}px`; // 20px por tabulação
+                        const segmentSpan = document.createElement('span');
+                        if (content.isJesusWords) {
+                            segmentSpan.style.color = '#ff3d4d';
+                        }
+                        if (content.isBold) {
+                            segmentSpan.style.fontWeight = 'bold';
+                        }
+                        if (content.isItalic) {
+                            segmentSpan.style.fontStyle = 'italic';
                         }
 
                         // Processar múltiplas notas no texto
@@ -661,10 +1024,9 @@
 
                         while ((match = noteRegex.exec(content.text)) !== null) {
                             const noteId = match[0]; // Exemplo: [n0]
-                            const noteIndex = parseInt(noteId.replace('[n', '').replace(']', ''), 10);
 
                             // Procurar a nota correspondente no JSON
-                            const noteData = data.notes[0].find(note => note.id === noteId);
+                            const noteData = data.notes?.[0]?.find(note => note.id === noteId);
                             const noteText = noteData ? noteData.note : 'Nota não encontrada: ' + noteId;
 
                             // Criar o tooltip com a imagem
@@ -686,11 +1048,11 @@
                             // Adicionar o texto antes da nota
                             const textBeforeNote = content.text.substring(lastIndex, match.index);
                             if (textBeforeNote) {
-                                contentElement.appendChild(document.createTextNode(textBeforeNote));
+                                segmentSpan.appendChild(document.createTextNode(textBeforeNote));
                             }
 
                             // Adicionar o ícone da nota
-                            contentElement.appendChild(tooltip);
+                            segmentSpan.appendChild(tooltip);
 
                             // Atualizar o índice para continuar após a nota
                             lastIndex = match.index + noteId.length;
@@ -699,10 +1061,10 @@
                         // Adicionar o texto restante após a última nota
                         if (lastIndex < content.text.length) {
                             const textAfterLastNote = content.text.substring(lastIndex);
-                            contentElement.appendChild(document.createTextNode(textAfterLastNote));
+                            segmentSpan.appendChild(document.createTextNode(textAfterLastNote));
                         }
 
-                        verseDiv.appendChild(contentElement);
+                        currentBlock.appendChild(segmentSpan);
                     });
 
                     versesContainer.appendChild(verseDiv);

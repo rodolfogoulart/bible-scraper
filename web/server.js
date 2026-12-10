@@ -38,7 +38,21 @@ function resolveTranslation(versionName, translationId) {
     return BibleScraper.findTranslation(versionName, translationId);
 }
 
-async function scrapAll(versionName, startAt = 0, explicitTranslationId = null) {
+function extractNumericChapterList(book) {
+    const chapters = (book.chapters || [])
+        .filter(c => c.canonical !== false && /^\d+$/.test(String(c.human || '')))
+        .map(c => parseInt(c.human, 10));
+    if (chapters.length > 0) return chapters;
+    return (book.chapters || [])
+        .map(c => {
+            const m = String(c.usfm || '').match(/\.(\d+)$/);
+            return m ? parseInt(m[1], 10) : null;
+        })
+        .filter(n => Number.isInteger(n));
+}
+
+async function scrapAll(versionName, startAt = 0, explicitTranslationId = null, options = {}) {
+    const { includeDeuterocanonical = false, deuterocanonicalOnly = false } = options;
     const translationId = explicitTranslationId || BibleScraper.TRANSLATIONS[versionName];
     const folderName = sanitizeFolderName(versionName);
     const version = new BibleScraper(translationId);
@@ -57,9 +71,31 @@ async function scrapAll(versionName, startAt = 0, explicitTranslationId = null) 
     const bookKeys = Object.keys(BibleScraper.BOOKSWITHCODES);
     const chapterCountKeys = Object.keys(BibleScraper.BOOKSCHAPTERCOUNT);
 
-    let totalChapters = 0;
-    for (let i = startAt; i < 66; i++) {
-        totalChapters += BibleScraper.BOOKSCHAPTERCOUNT[chapterCountKeys[i]];
+    // Monta a fila de capítulos a processar
+    const chapterQueue = [];
+    if (!deuterocanonicalOnly) {
+        for (let index = startAt; index < 66; index++) {
+            const bookKey = bookKeys[index];
+            const bookCode = BibleScraper.BOOKSWITHCODES[bookKey];
+            const numberChapters = BibleScraper.BOOKSCHAPTERCOUNT[chapterCountKeys[index]];
+            for (let chapter = 1; chapter <= numberChapters; chapter++) {
+                chapterQueue.push({ bookCode, chapter });
+            }
+        }
+    }
+
+    if (includeDeuterocanonical || deuterocanonicalOnly) {
+        const booksByUsfm = await version.getVersionBooks();
+        const nonCanonicalSet = new Set(Object.values(BibleScraper.BOOKSWITHCODES_NON_CANONICAL || {}));
+        const deuteroBooks = Object.values(booksByUsfm).filter(
+            b => (b.canon && b.canon !== 'ot' && b.canon !== 'nt') || nonCanonicalSet.has(b.usfm)
+        );
+        for (const book of deuteroBooks) {
+            const chapters = extractNumericChapterList(book);
+            for (const chapter of chapters) {
+                chapterQueue.push({ bookCode: book.usfm, chapter });
+            }
+        }
     }
 
     Object.assign(scrapeState, {
@@ -70,7 +106,7 @@ async function scrapAll(versionName, startAt = 0, explicitTranslationId = null) 
         currentBook: null,
         currentChapter: null,
         completedChapters: 0,
-        totalChapters,
+        totalChapters: chapterQueue.length,
         skippedChapters: 0,
         errorCount: 0,
         lastMessage: `Iniciando scrape da versão ${versionName}...`,
@@ -80,51 +116,43 @@ async function scrapAll(versionName, startAt = 0, explicitTranslationId = null) 
     let lastJson = '';
 
     try {
-        for (let index = startAt; index < 66; index++) {
+        for (const { bookCode, chapter } of chapterQueue) {
             if (scrapeState.cancelled) break;
 
-            const bookKey = bookKeys[index];
-            const bookCode = BibleScraper.BOOKSWITHCODES[bookKey];
-            const numberChapters = BibleScraper.BOOKSCHAPTERCOUNT[chapterCountKeys[index]];
+            scrapeState.currentBook = bookCode;
+            scrapeState.currentChapter = chapter;
 
-            for (let chapter = 1; chapter <= numberChapters; chapter++) {
-                if (scrapeState.cancelled) break;
+            try {
+                const fileName = path.join(pathProcessed, `${bookCode}.${chapter}.json`);
 
-                scrapeState.currentBook = bookCode;
-                scrapeState.currentChapter = chapter;
-
-                try {
-                    const fileName = path.join(pathProcessed, `${bookCode}.${chapter}.json`);
-
-                    if (fs.existsSync(fileName)) {
-                        scrapeState.skippedChapters++;
-                        scrapeState.completedChapters++;
-                        scrapeState.lastMessage = `${bookCode}.${chapter} já existe (pulado).`;
-                        continue;
-                    }
-
-                    scrapeState.lastMessage = `Baixando ${bookCode}.${chapter}...`;
-                    const result = await version.chapterFormated(`${bookCode}.${chapter}`);
-                    const json = JSON.stringify(result);
-
-                    if (!result.verses || result.verses.length === 0) {
-                        scrapeState.completedChapters++;
-                        scrapeState.lastMessage = `${bookCode}.${chapter} não encontrado.`;
-                        console.log(`Book: ${bookCode} Chapter: ${chapter} not found`);
-                        continue;
-                    }
-
-                    lastJson = json;
-                    fs.writeFileSync(fileName, json);
+                if (fs.existsSync(fileName)) {
+                    scrapeState.skippedChapters++;
                     scrapeState.completedChapters++;
-                    scrapeState.lastMessage = `Salvo: ${bookCode}.${chapter}.json`;
-                    console.log(`Saved: ${bookCode}.${chapter}.json`);
-                } catch (error) {
-                    scrapeState.errorCount++;
-                    scrapeState.completedChapters++;
-                    scrapeState.lastMessage = `Erro em ${bookCode}.${chapter}: ${error.message}`;
-                    console.error(`Error processing ${bookCode}.${chapter}:`, error.message);
+                    scrapeState.lastMessage = `${bookCode}.${chapter} já existe (pulado).`;
+                    continue;
                 }
+
+                scrapeState.lastMessage = `Baixando ${bookCode}.${chapter}...`;
+                const result = await version.chapterFormated(`${bookCode}.${chapter}`);
+                const json = JSON.stringify(result);
+
+                if (!result.verses || result.verses.length === 0) {
+                    scrapeState.completedChapters++;
+                    scrapeState.lastMessage = `${bookCode}.${chapter} não encontrado.`;
+                    console.log(`Book: ${bookCode} Chapter: ${chapter} not found`);
+                    continue;
+                }
+
+                lastJson = json;
+                fs.writeFileSync(fileName, json);
+                scrapeState.completedChapters++;
+                scrapeState.lastMessage = `Salvo: ${bookCode}.${chapter}.json`;
+                console.log(`Saved: ${bookCode}.${chapter}.json`);
+            } catch (error) {
+                scrapeState.errorCount++;
+                scrapeState.completedChapters++;
+                scrapeState.lastMessage = `Erro em ${bookCode}.${chapter}: ${error.message}`;
+                console.error(`Error processing ${bookCode}.${chapter}:`, error.message);
             }
         }
 
@@ -154,7 +182,7 @@ app.get('/translations', (req, res) => {
     res.json(BibleScraper.TRANSLATIONS_LIST);
 });
 
-// Endpoint para listar os livros e quantidade de capítulos
+// Endpoint para listar os livros canônicos e quantidade de capítulos
 app.get('/books', (req, res) => {
     const bookKeys = Object.keys(BibleScraper.BOOKSWITHCODES);
     const chapterCountKeys = Object.keys(BibleScraper.BOOKSCHAPTERCOUNT);
@@ -164,6 +192,57 @@ app.get('/books', (req, res) => {
         chapters: BibleScraper.BOOKSCHAPTERCOUNT[chapterCountKeys[index]],
     }));
     res.json(books);
+});
+
+// Endpoint para listar os livros não-canônicos / deuterocanônicos conhecidos (USFM)
+app.get('/books/non-canonical', (req, res) => {
+    const nonCanonicalMap = BibleScraper.BOOKSWITHCODES_NON_CANONICAL || {};
+    const books = Object.entries(nonCanonicalMap).map(([name, code]) => ({
+        name,
+        code,
+    }));
+    res.json(books);
+});
+
+// Endpoint para inspecionar quais livros (canônicos e deuterocanônicos) existem em uma versão específica
+app.get('/version/:translationId/books', async (req, res) => {
+    const translationId = Number(req.params.translationId);
+    if (!Number.isInteger(translationId) || translationId <= 0) {
+        return res.status(400).json({ error: 'ID de versão inválido.' });
+    }
+
+    try {
+        const scraper = new BibleScraper(translationId);
+        const booksByUsfm = await scraper.getVersionBooks();
+        const nonCanonicalSet = new Set(Object.values(BibleScraper.BOOKSWITHCODES_NON_CANONICAL || {}));
+
+        const allBooks = Object.values(booksByUsfm).map(book => {
+            const chapterNumbers = extractNumericChapterList(book);
+            const isDeuterocanonical = (book.canon && book.canon !== 'ot' && book.canon !== 'nt') || nonCanonicalSet.has(book.usfm);
+            return {
+                code: book.usfm,
+                name: book.human || book.usfm,
+                abbreviation: book.abbreviation || book.usfm,
+                canon: book.canon || (isDeuterocanonical ? 'ap' : 'ot'),
+                chapters: chapterNumbers.length || (book.chapters || []).length,
+                chapterNumbers,
+                isDeuterocanonical,
+            };
+        });
+
+        const canonical = allBooks.filter(b => !b.isDeuterocanonical);
+        const deuterocanonical = allBooks.filter(b => b.isDeuterocanonical);
+
+        res.json({
+            translationId,
+            totalBooks: allBooks.length,
+            hasDeuterocanonical: deuterocanonical.length > 0,
+            canonical,
+            deuterocanonical,
+        });
+    } catch (error) {
+        res.status(500).json({ error: `Erro ao consultar livros da versão ${translationId}: ${error.message}` });
+    }
 });
 
 // Endpoint para fazer o scrape de um único capítulo (para testes)
@@ -176,24 +255,41 @@ app.post('/scrape/chapter', async (req, res) => {
         return res.status(400).json({ error: 'Versão da Bíblia inválida.' });
     }
 
+    const chapterNum = Number(chapter);
+    if (!Number.isInteger(chapterNum) || chapterNum < 1) {
+        return res.status(400).json({ error: 'Capítulo inválido.' });
+    }
+
     const bookKeys = Object.keys(BibleScraper.BOOKSWITHCODES);
     const chapterCountKeys = Object.keys(BibleScraper.BOOKSCHAPTERCOUNT);
-    const bookIndex = bookKeys.findIndex(k => BibleScraper.BOOKSWITHCODES[k] === bookCode);
-
-    if (bookIndex === -1) {
-        return res.status(400).json({ error: 'Livro inválido.' });
-    }
-
-    const maxChapters = BibleScraper.BOOKSCHAPTERCOUNT[chapterCountKeys[bookIndex]];
-    const chapterNum = Number(chapter);
-    if (!Number.isInteger(chapterNum) || chapterNum < 1 || chapterNum > maxChapters) {
-        return res.status(400).json({ error: `Capítulo inválido. Informe um número entre 1 e ${maxChapters}.` });
-    }
+    const canonicalIndex = bookKeys.findIndex(k => BibleScraper.BOOKSWITHCODES[k] === bookCode);
+    const nonCanonicalCodes = new Set(Object.values(BibleScraper.BOOKSWITHCODES_NON_CANONICAL || {}));
 
     try {
         const translationId = resolved.translationId;
         const folderName = sanitizeFolderName(resolved.versionName);
         const version = new BibleScraper(translationId);
+
+        if (canonicalIndex !== -1) {
+            const maxChapters = BibleScraper.BOOKSCHAPTERCOUNT[chapterCountKeys[canonicalIndex]];
+            if (chapterNum > maxChapters) {
+                return res.status(400).json({ error: `Capítulo inválido. Informe um número entre 1 e ${maxChapters}.` });
+            }
+        } else {
+            const booksByUsfm = await version.getVersionBooks();
+            const versionBook = booksByUsfm[bookCode];
+            if (!versionBook && !nonCanonicalCodes.has(bookCode)) {
+                return res.status(400).json({ error: 'Livro inválido.' });
+            }
+            if (versionBook) {
+                const validChapters = extractNumericChapterList(versionBook);
+                if (validChapters.length > 0 && !validChapters.includes(chapterNum)) {
+                    return res.status(400).json({
+                        error: `Capítulo inválido para ${versionBook.human || bookCode}. Capítulos disponíveis: ${validChapters[0]} a ${validChapters[validChapters.length - 1]}.`,
+                    });
+                }
+            }
+        }
 
         const cacheDir = path.join(process.cwd(), 'cache');
         if (!fs.existsSync(cacheDir)) {
@@ -229,7 +325,13 @@ app.post('/scrape/chapter', async (req, res) => {
 
 // Endpoint para iniciar o scrape de toda a Bíblia
 app.post('/scrape', (req, res) => {
-    const { versionName, translationId: reqTranslationId, startAt = 0 } = req.body || {};
+    const {
+        versionName,
+        translationId: reqTranslationId,
+        startAt = 0,
+        includeDeuterocanonical = false,
+        deuterocanonicalOnly = false,
+    } = req.body || {};
 
     if (scrapeState.running) {
         return res.status(409).json({
@@ -248,7 +350,10 @@ app.post('/scrape', (req, res) => {
         : 0;
 
     // Executa em segundo plano
-    scrapAll(resolved.versionName, startIndex, resolved.translationId).catch(err => {
+    scrapAll(resolved.versionName, startIndex, resolved.translationId, {
+        includeDeuterocanonical: Boolean(includeDeuterocanonical),
+        deuterocanonicalOnly: Boolean(deuterocanonicalOnly),
+    }).catch(err => {
         console.error('Erro inesperado no scrape:', err);
         scrapeState.running = false;
         scrapeState.lastMessage = `Erro inesperado: ${err.message}`;
